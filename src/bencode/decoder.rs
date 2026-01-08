@@ -1,17 +1,49 @@
-use std::{collections::BTreeMap, panic, vec};
+use core::fmt;
+use std::{collections::BTreeMap, fmt::Debug, panic, vec};
 
-#[derive(PartialEq, Debug)]
+#[derive(PartialEq)]
 pub enum Bencode {
     Int(i64),
     String(Vec<u8>),
     List(Vec<Bencode>),
     Map(BTreeMap<Vec<u8>, Bencode>),
 }
-#[derive(Debug)]
+impl fmt::Debug for Bencode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Int(n) => write!(f, "\"{}\"", n),
+            Self::String(s) => {
+                match str::from_utf8(s) {
+                    Ok(v) => write!(f, "{:?}", v),
+                    Err(_) => write!(f, "\"<binary len={}>\"", s.len()),
+                }
+            }
+            Self::List(l) => f.debug_list().entries(l).finish(),
+            Self::Map(m) => {
+                let mut map = f.debug_map();
+                for (k, v) in m {
+                    let key_display = String::from_utf8_lossy(k);
+                    map.entry(&key_display, v);
+                }
+                map.finish()
+            }
+        }
+    }
+}
+
 enum StackItem {
     List(Vec<Bencode>),
     Map(BTreeMap<Vec<u8>, Bencode>),
     MapWaitingForValue(BTreeMap<Vec<u8>, Bencode>, Vec<u8>),
+}
+impl Debug for StackItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::List(arg0) => f.debug_tuple(&format!("List: {}", arg0.len())).finish(),
+            Self::Map(arg0) => f.debug_tuple("Map").finish(),
+            Self::MapWaitingForValue(arg0, arg1) => f.debug_tuple("MapWaitingForValue").finish(),
+        }
+    }
 }
 pub fn decode_bencoded_value(encoded_bytes: &[u8]) -> Bencode {
     let mut collection_stack: Vec<StackItem> = vec![];
@@ -22,6 +54,7 @@ pub fn decode_bencoded_value(encoded_bytes: &[u8]) -> Bencode {
             b'i' => Bencode::Int(decode_int(encoded_bytes, &mut read_ind)),
             b'0'..=b'9' => Bencode::String(decode_string(encoded_bytes, &mut read_ind)),
             b'e' => {
+                read_ind += 1;
                 let last_collection = match collection_stack
                     .pop()
                     .expect("Array/Map expected staring l/d")
@@ -47,8 +80,8 @@ pub fn decode_bencoded_value(encoded_bytes: &[u8]) -> Bencode {
             _ => panic!("Unknow type of element"),
         };
         println!(
-            "New element: {:?}\nStack: {:?}\n",
-            new_element, collection_stack
+            "New element at {}: {:?}\nStack:{:?}\n",
+            read_ind, new_element, collection_stack
         );
         if let Some(last_collection) = collection_stack.last_mut() {
             match last_collection {

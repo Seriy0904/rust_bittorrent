@@ -83,3 +83,24 @@ fn test_decoding_maps() {
         Bencode::Map(expected)
     );
 }
+#[test]
+fn test_decoding_nested() {
+    let bencode = "d8:announce59:http://bt2.t-ru.org/ann?pk=0a3624315ffb6c15111a1360502435b413:announce-listll59:http://bt2.t-ru.org/ann?pk=0a3624315ffb6c15111a1360502435b4el31:http://retracker.local/announceeee";
+    let mut map: BTreeMap<Vec<u8>, Bencode> = BTreeMap::new();
+    map.insert(
+        b"announce".to_vec(),
+        Bencode::String(b"http://bt2.t-ru.org/ann?pk=0a3624315ffb6c15111a1360502435b4".to_vec()),
+    );
+    map.insert(
+        b"announce-list".to_vec(),
+        Bencode::List(vec![
+            Bencode::List(vec![Bencode::String(
+                b"http://bt2.t-ru.org/ann?pk=0a3624315ffb6c15111a1360502435b4".to_vec(),
+            )]),
+            Bencode::List(vec![Bencode::String(
+                b"http://retracker.local/announce".to_vec(),
+            )]),
+        ]),
+    );
+    assert_eq!(decode_bencoded_value(bencode.as_bytes()), Bencode::Map(map));
+}
