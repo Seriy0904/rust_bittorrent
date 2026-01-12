@@ -35,9 +35,9 @@ pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
                 )));
             };
             let pieces = if let Some(Bencode::String(pieces_united)) = &info.get("pieces") {
-                if pieces_united.len() % 20 == 0 {
-                    return Err(ParsingError::TorrentFieldNotValid(String::from(
-                        "Pieces hashes' length is not 20",
+                if pieces_united.len() % 20 != 0 {
+                    return Err(ParsingError::TorrentFieldNotValid(format!(
+                        "Pieces hashes' length is not 20"
                     )));
                 }
                 let mut pieces = vec![];

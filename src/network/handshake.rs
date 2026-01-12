@@ -39,7 +39,7 @@ async fn single_peer_handshake(
         "Tcp recieved: {:?}",
         String::from_utf8_lossy(&handshake_response)
     );
-    if correct_handshake_response(&handshake_response, &handshake_payload) {
+    if !correct_handshake_response(&handshake_response, &handshake_payload) {
         return Err(HandshakeError);
     }
     let mut peer_id = [0u8; 20];
