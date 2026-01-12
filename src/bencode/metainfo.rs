@@ -8,14 +8,15 @@ pub struct TorrentFileMeta {
 }
 #[derive(Debug)]
 pub struct TorrentInfo {
-    pub pieces: Vec<u8>,
+    pub length: i64,
+    pub pieces: Vec<[u8; 20]>,
     pub piece_length: i64,
     pub name: String,
-    pub files: Vec<FileInfo>,
+    pub files: Vec<TorrentSingleFileInfo>,
     pub info_hash: [u8; 20],
 }
 #[derive(Debug)]
-pub struct FileInfo {
+pub struct TorrentSingleFileInfo {
     pub file_path: Vec<String>,
     pub file_length: i64,
 }

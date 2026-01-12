@@ -1,7 +1,7 @@
 use crate::bencode::{
     ParsingError,
     decoder::{Bencode, decode_bencoded_value},
-    metainfo::{FileInfo, TorrentFileMeta, TorrentInfo, calculate_info_hash},
+    metainfo::{TorrentFileMeta, TorrentInfo, TorrentSingleFileInfo, calculate_info_hash},
 };
 use std::fs;
 
@@ -9,7 +9,6 @@ pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
     let file = fs::read(path).expect(&format!("File is not present: {}", path));
 
     let (bencode_decoded, info_range) = decode_bencoded_value(&file)?;
-    println!("{:?}", bencode_decoded);
 
     let torrent_meta = if let Bencode::Map(torrent_map) = bencode_decoded {
         let announce = if let Some(Bencode::String(announce)) = &torrent_map.get("announce") {
@@ -35,15 +34,26 @@ pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
                     "Name invalid",
                 )));
             };
-            let pieces = if let Some(Bencode::String(pieces)) = &info.get("pieces") {
-                pieces.clone()
+            let pieces = if let Some(Bencode::String(pieces_united)) = &info.get("pieces") {
+                if pieces_united.len() % 20 == 0 {
+                    return Err(ParsingError::TorrentFieldNotValid(String::from(
+                        "Pieces hashes' length is not 20",
+                    )));
+                }
+                let mut pieces = vec![];
+                for i in 0..(pieces_united.len() / 20) {
+                    let mut new_piece = [0u8; 20];
+                    new_piece.copy_from_slice(&pieces_united[i * 20..(i + 1) * 20]);
+                    pieces.push(new_piece);
+                }
+                pieces
             } else {
                 return Err(ParsingError::TorrentFieldNotValid(String::from(
                     "Pieces are not invalid",
                 )));
             };
             let files = if let Some(Bencode::Int(length)) = &info.get("length") {
-                vec![FileInfo {
+                vec![TorrentSingleFileInfo {
                     file_path: vec![name.clone()],
                     file_length: *length,
                 }]
@@ -77,7 +87,7 @@ pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
                                     "Files info are not valid",
                                 )));
                             };
-                        files.push(FileInfo {
+                        files.push(TorrentSingleFileInfo {
                             file_path,
                             file_length,
                         });
@@ -90,12 +100,14 @@ pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
                 )));
             };
             let info_hash = calculate_info_hash(&file[info_range.start..info_range.end + 1]);
+            let length = files.iter().fold(0, |acc, f| acc + f.file_length);
             TorrentInfo {
                 pieces,
                 piece_length,
                 name,
                 files,
                 info_hash,
+                length,
             }
         } else {
             return Err(ParsingError::TorrentFieldNotValid(String::from(
