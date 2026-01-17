@@ -20,7 +20,7 @@ pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
         };
         let info = if let Some(Bencode::Map(info)) = &torrent_map.get("info") {
             let piece_length = if let Some(Bencode::Int(piece_length)) = &info.get("piece length") {
-                *piece_length
+                *piece_length as usize
             } else {
                 return Err(ParsingError::TorrentFieldNotValid(String::from(
                     "Piece length invalid",
@@ -55,7 +55,7 @@ pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
             let files = if let Some(Bencode::Int(length)) = &info.get("length") {
                 vec![TorrentSingleFileInfo {
                     file_path: vec![name.clone()],
-                    file_length: *length,
+                    file_length: *length as u64,
                 }]
             } else if let Some(Bencode::List(files_list)) = &info.get("files") {
                 let mut files = vec![];
@@ -86,7 +86,7 @@ pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
                                 return Err(ParsingError::TorrentFieldNotValid(String::from(
                                     "Files info are not valid",
                                 )));
-                            };
+                            } as u64;
                         files.push(TorrentSingleFileInfo {
                             file_path,
                             file_length,

@@ -1,7 +1,7 @@
 use core::fmt;
 use std::{collections::BTreeMap, fmt::Debug, ops::Range, vec};
 
-use crate::bencode::ParsingError;
+use crate::bencode::BencodeError;
 
 #[derive(PartialEq)]
 pub enum Bencode {
@@ -45,7 +45,7 @@ impl Debug for StackItem {
 }
 pub fn decode_bencoded_value(
     encoded_bytes: &[u8],
-) -> Result<(Bencode, Range<usize>), ParsingError> {
+) -> Result<(Bencode, Range<usize>), BencodeError> {
     let mut collection_stack: Vec<StackItem> = vec![];
     let mut read_ind = 0;
     let mut info_range = 0..0;
@@ -58,11 +58,11 @@ pub fn decode_bencoded_value(
                 read_ind += 1;
                 let last_collection = match collection_stack
                     .pop()
-                    .ok_or_else(|| ParsingError::CollectionWithoutStart)?
+                    .ok_or_else(|| BencodeError::CollectionWithoutStart)?
                 {
                     StackItem::List(list) => Bencode::List(list),
                     StackItem::Map(map) => Bencode::Map(map),
-                    _ => return Err(ParsingError::MapNotFinished),
+                    _ => return Err(BencodeError::MapNotFinished),
                 };
                 if collection_stack.is_empty() {
                     return Ok((last_collection, info_range));
@@ -78,7 +78,7 @@ pub fn decode_bencoded_value(
                 read_ind += 1;
                 continue;
             }
-            _ => return Err(ParsingError::UnacceptableSymbol),
+            _ => return Err(BencodeError::UnacceptableSymbol),
         };
         if let Some(last_collection) = collection_stack.last_mut() {
             match last_collection {
@@ -92,10 +92,10 @@ pub fn decode_bencoded_value(
                         }
                         collection_stack.push(StackItem::MapWaitingForValue(
                             map,
-                            String::from_utf8(key).or(Err(ParsingError::MapKeyIsNotString))?,
+                            String::from_utf8(key).or(Err(BencodeError::MapKeyIsNotString))?,
                         ));
                     } else {
-                        return Err(ParsingError::MapKeyIsNotString);
+                        return Err(BencodeError::MapKeyIsNotString);
                     }
                 }
                 StackItem::MapWaitingForValue(..) => {
@@ -114,7 +114,7 @@ pub fn decode_bencoded_value(
         }
         return Ok((new_element, info_range));
     }
-    return Err(ParsingError::UnexpectedEOF);
+    return Err(BencodeError::UnexpectedEOF);
 }
 fn decode_int(encoded_bytes: &[u8], read_ind: &mut usize) -> i64 {
     *read_ind += 1;

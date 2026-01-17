@@ -1,4 +1,7 @@
-use std::{net::Ipv4Addr, u8};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    u8,
+};
 
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -6,11 +9,11 @@ use tokio::{
     task::JoinSet,
 };
 
-use crate::network::Peer;
+use crate::network::{Peer, message::read_message};
 
 pub struct HandshakeError;
 pub fn peers_handshake(
-    addrs: Vec<(Ipv4Addr, u16)>,
+    addrs: Vec<SocketAddr>,
     peer_id: &[u8; 20],
     info_hash: &[u8; 20],
 ) -> JoinSet<Result<(Peer, TcpStream), HandshakeError>> {
@@ -22,7 +25,7 @@ pub fn peers_handshake(
     peers_handshake_tasks
 }
 async fn single_peer_handshake(
-    addr: (Ipv4Addr, u16),
+    addr: SocketAddr,
     handshake_payload: [u8; 68],
 ) -> Result<(Peer, TcpStream), HandshakeError> {
     let mut stream = TcpStream::connect(addr).await.map_err(|_| HandshakeError)?;
@@ -35,10 +38,7 @@ async fn single_peer_handshake(
         .read(&mut handshake_response)
         .await
         .map_err(|_| HandshakeError)?;
-    println!(
-        "Tcp recieved: {:?}",
-        String::from_utf8_lossy(&handshake_response)
-    );
+
     if !correct_handshake_response(&handshake_response, &handshake_payload) {
         return Err(HandshakeError);
     }
@@ -46,10 +46,10 @@ async fn single_peer_handshake(
     peer_id.copy_from_slice(&handshake_response[48..68]);
     Ok((
         Peer {
-            ip: addr.0,
-            port: addr.1,
+            ip: addr.ip(),
+            port: addr.port(),
             peer_id,
-            choked: true,
+            bitfield: vec![],
         },
         stream,
     ))
