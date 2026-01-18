@@ -36,7 +36,7 @@ pub async fn read_message(stream: &mut TcpStream) -> Result<Message, MessageErro
     let message_type = stream
         .read_u8()
         .await
-        .map_err(|_| MessageError::MessageLen)?;
+        .map_err(|_| MessageError::MessageType)?;
 
     return match message_type {
         0 => Ok(Message::Choke),
@@ -48,7 +48,7 @@ pub async fn read_message(stream: &mut TcpStream) -> Result<Message, MessageErro
                 let piece_index = stream
                     .read_u32()
                     .await
-                    .map_err(|_| MessageError::MessageLen)?;
+                    .map_err(|_| MessageError::MessageHave)?;
                 Ok(Message::Have(piece_index))
             }
             5 => {
@@ -56,7 +56,7 @@ pub async fn read_message(stream: &mut TcpStream) -> Result<Message, MessageErro
                 stream
                     .read_exact(&mut message)
                     .await
-                    .map_err(|_| MessageError::MessageLen)?;
+                    .map_err(|_| MessageError::MessageBitfield)?;
                 Ok(Message::Bitfield(message))
             }
             6 => {
@@ -139,9 +139,6 @@ pub async fn send_message(stream: &mut TcpStream, message: Message) -> Result<()
         }
         Message::KeepAlive => vec![0, 0, 0, 0],
     };
-    stream
-        .write(&buf)
-        .await
-        .map_err(|_| MessageError::CouldntSend)?;
+    stream.write(&buf).await?;
     Ok(())
 }

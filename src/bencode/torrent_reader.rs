@@ -1,15 +1,15 @@
 use crate::bencode::{
     ParsingError,
     decoder::{Bencode, decode_bencoded_value},
-    metainfo::{TorrentFileMeta, TorrentInfo, TorrentSingleFileInfo, calculate_info_hash},
+    metainfo::{TorrentInfo, TorrentSingleFileInfo, TorrrentMetaInfo, calculate_info_hash},
 };
 use std::fs;
 
-pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
+pub fn read_torrent(path: &str) -> Result<TorrrentMetaInfo, ParsingError> {
     let file = fs::read(path).expect(&format!("File is not present: {}", path));
 
     let (bencode_decoded, info_range) = decode_bencoded_value(&file)?;
-
+    println!("Deocded torrent: {:?}", bencode_decoded);
     let torrent_meta = if let Bencode::Map(torrent_map) = bencode_decoded {
         let announce = if let Some(Bencode::String(announce)) = &torrent_map.get("announce") {
             String::from_utf8_lossy(announce).to_string()
@@ -114,7 +114,7 @@ pub fn read_torrent(path: &str) -> Result<TorrentFileMeta, ParsingError> {
                 "Info field is not valid",
             )));
         };
-        TorrentFileMeta { announce, info }
+        TorrrentMetaInfo { announce, info }
     } else {
         return Err(ParsingError::TorrentFieldNotValid(String::from(
             "Announce field is not valid",

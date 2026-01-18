@@ -1,15 +1,15 @@
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crate::{
     bencode::{
         decoder::{Bencode, decode_bencoded_value},
-        metainfo::TorrentFileMeta,
+        metainfo::TorrrentMetaInfo,
     },
     network::{TrackerError, bytes_to_url_encoded},
 };
 
 pub async fn request_peers_list(
-    torrent_meta: &TorrentFileMeta,
+    torrent_meta: &TorrrentMetaInfo,
     self_peer_id: &[u8; 20],
 ) -> Result<Vec<SocketAddr>, TrackerError> {
     let bencode = request_tracker(torrent_meta, self_peer_id, 0, 0).await?;
@@ -68,7 +68,7 @@ pub async fn request_peers_list(
     Ok(peers_list)
 }
 pub async fn request_tracker(
-    torrent_meta: &TorrentFileMeta,
+    torrent_meta: &TorrrentMetaInfo,
     self_peer_id: &[u8; 20],
     downloaded: u64,
     uploaded: u64,

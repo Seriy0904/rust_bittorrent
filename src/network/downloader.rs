@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 
 use sha1::{Digest, Sha1};
 use tokio::{
@@ -8,70 +8,89 @@ use tokio::{
 
 use crate::{
     network::{
-        DownloadError, Peer, TorrentState,
+        DownloadError, PieceInfo,
+        handshake::single_peer_handshake,
         message::{Message, read_message, send_message},
     },
     storage_worker::FilePiece,
 };
+pub async fn start_downloader(
+    handshake_payload: [u8; 68],
+    addr: SocketAddr,
+    pieces: Arc<Mutex<Vec<PieceInfo>>>,
+    fp_tx: Arc<UnboundedSender<FilePiece>>,
+) -> Result<(), DownloadError> {
+    let mut stream = TcpStream::connect(addr)
+        .await
+        .map_err(|_| DownloadError::PeerConnection)?;
+    let _peer_id = single_peer_handshake(&mut stream, handshake_payload).await?;
+    peer_download(stream, pieces, fp_tx).await?;
+    Ok(())
+}
 
 const BLOCK_LENGTH: usize = 16384;
 
-pub async fn peer_download(
+async fn peer_download(
     mut stream: TcpStream,
-    mut peer: Peer,
-    state: Arc<Mutex<TorrentState>>,
+    pieces: Arc<Mutex<Vec<PieceInfo>>>,
     fp_tx: Arc<UnboundedSender<FilePiece>>,
 ) -> Result<(), DownloadError> {
-    let first_msg = read_message(&mut stream)
-        .await
-        .map_err(|e| DownloadError::ReadingMessage(e))?;
-
-    if let Message::Bitfield(bitfield) = first_msg {
-        peer.bitfield = bitfield;
-    } else {
-        return Err(DownloadError::BitfieldNotProvided);
-    }
+    let mut bitfield = match read_message(&mut stream).await {
+        Ok(Message::Bitfield(bitfield)) => bitfield,
+        _ => return Err(DownloadError::BitfieldNotProvided),
+    };
     send_message(&mut stream, Message::Interested).await?;
     let mut choked = true;
+    let mut errors = 0;
     loop {
         if choked {
-            if let Message::UnChoke = read_message(&mut stream)
-                .await
-                .map_err(|e| DownloadError::ReadingMessage(e))?
-            {
-                choked = false;
-            }
-        } else {
-            let (current_piece, mut piece_buffer) = {
-                let mut granted = state.lock().await;
-                gen_empty_piece(&peer.bitfield, &mut granted)?
-            };
-            peer_download_piece(&mut stream, &mut piece_buffer, current_piece).await?;
-            let granted = state.lock().await;
-            // println!(
-            //     "{:}Sha comparing: \n{:?}\n{:?}",
-            //     String::from_utf8_lossy(&peer.peer_id),
-            //     &Sha1::digest(&piece_buffer),
-            //     &granted.metainfo.info.pieces[current_piece]
-            // );
-            if &granted.metainfo.info.pieces[current_piece]
-                == &Sha1::digest(&piece_buffer).as_slice()
-            {
-                fp_tx
-                    .send(FilePiece {
-                        piece: piece_buffer,
-                        offset: (current_piece as u64)
-                            * (granted.metainfo.info.piece_length as u64),
-                    })
-                    .map_err(|_| DownloadError::WrongPiece)?;
+            match read_message(&mut stream).await {
+                Ok(Message::UnChoke) => choked = false,
+                Ok(Message::Have(piece_index)) => {
+                    set_bit_at(&mut bitfield, piece_index as usize, true)
+                }
+                _ => continue,
             }
         }
+        let current_piece = find_piece(&bitfield, &pieces).await?;
+        let mut piece_buffer = vec![0u8; current_piece.length];
+
+        println!("Downloading piece: {}", current_piece.index);
+
+        match peer_download_piece(&mut stream, &mut piece_buffer, &current_piece).await {
+            Ok(new_choked) => choked = new_choked,
+            Err(e) => {
+                println!("Downloading error: {:?}", e);
+                return_piece_to_queue(&pieces, current_piece).await;
+                errors += 1;
+                if errors >= 5 {
+                    return Err(e);
+                }
+                continue;
+            }
+        }
+
+        if check_integrity(&current_piece, &piece_buffer) {
+            println!("Downloaded: {}", current_piece.index);
+            errors = 0;
+            fp_tx.send(FilePiece {
+                piece: piece_buffer,
+                index: current_piece.index,
+            })?;
+        } else {
+            return_piece_to_queue(&pieces, current_piece).await;
+            return Err(DownloadError::WrongPiece);
+        }
     }
+}
+fn check_integrity(piece: &PieceInfo, piece_buffer: &Vec<u8>) -> bool {
+    let downloaded_hash = Sha1::digest(piece_buffer);
+    piece.hash == downloaded_hash.as_slice()
 }
 async fn peer_download_piece(
     stream: &mut TcpStream,
     piece_buffer: &mut Vec<u8>,
-    piece_ind: usize,
+    current_piece: &PieceInfo,
 ) -> Result<bool, DownloadError> {
     let mut block_id = 0;
     let blocks_num = piece_buffer.len().div_ceil(BLOCK_LENGTH);
@@ -85,28 +104,23 @@ async fn peer_download_piece(
         send_message(
             stream,
             Message::Request {
-                index: piece_ind as u32,
+                index: current_piece.index as u32,
                 begin: (block_id * BLOCK_LENGTH) as u32,
                 length: block_length as u32,
             },
         )
         .await?;
-        let mut message = read_message(stream)
-            .await
-            .map_err(|e| DownloadError::ReadingMessage(e))?;
         loop {
-            match message {
+            match read_message(stream).await? {
+                Message::UnChoke => choked = false,
                 Message::Choke => choked = true,
-                Message::Piece { index, begin, data } if index as usize == piece_ind => {
+                Message::Piece { index, begin, data } if index as usize == current_piece.index => {
                     piece_buffer[(begin as usize)..(begin as usize) + data.len()]
                         .copy_from_slice(&data);
                     break;
                 }
                 _ => {}
             }
-            message = read_message(stream)
-                .await
-                .map_err(|e| DownloadError::ReadingMessage(e))?;
         }
         block_id += 1;
         if block_id == blocks_num {
@@ -114,38 +128,33 @@ async fn peer_download_piece(
         }
     }
 }
-fn gen_empty_piece(
+async fn find_piece(
     peer_bitfield: &Vec<u8>,
-    state: &mut TorrentState,
-) -> Result<(usize, Vec<u8>), DownloadError> {
-    for i in 0..state.piece_queue.len() {
-        if read_bit_at(peer_bitfield, state.piece_queue[i]) {
-            let new_piece = state.piece_queue.swap_remove(i);
-            let info = &state.metainfo.info;
-            let piece_buf_len = if new_piece == info.pieces.len() - 1 {
-                let remainder = info.length % info.piece_length as u64;
-                if remainder == 0 {
-                    info.piece_length
-                } else {
-                    remainder as usize
-                }
+    pieces_arc: &Arc<Mutex<Vec<PieceInfo>>>,
+) -> Result<PieceInfo, DownloadError> {
+    let mut pieces = pieces_arc.lock().await;
+    for i in 0..pieces.len() {
+        if read_bit_at(peer_bitfield, pieces[i].index) {
+            return if pieces.len() == 1 {
+                Ok(pieces[i].clone())
             } else {
-                info.piece_length
+                Ok(pieces.swap_remove(i))
             };
-            return Ok((new_piece, vec![0u8; piece_buf_len]));
         }
     }
     Err(DownloadError::NoPiece)
 }
-
+async fn return_piece_to_queue(pieces_arc: &Arc<Mutex<Vec<PieceInfo>>>, piece: PieceInfo) {
+    let mut pieces = pieces_arc.lock().await;
+    pieces.push(piece);
+}
 fn read_bit_at(bitfield: &Vec<u8>, piece_index: usize) -> bool {
     let bitfield_ind = piece_index / 8;
     return (bitfield[bitfield_ind] >> (7 - (piece_index % 8))) & 1 == 1;
 }
-fn _set_bit_at(bitfield: &mut Vec<u8>, piece_index: usize, state: bool) {
+fn set_bit_at(bitfield: &mut Vec<u8>, piece_index: usize, state: bool) {
     let bitfield_ind = piece_index / 8;
     let mask = 1 << (7 - (piece_index % 8));
-    // println!("Mask is {:b}", mask);
     if state {
         bitfield[bitfield_ind] |= mask;
     } else {

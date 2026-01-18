@@ -1,8 +1,7 @@
-use std::net::IpAddr;
-
 use thiserror::Error;
+use tokio::{io, sync::mpsc::error::SendError};
 
-use crate::bencode::{BencodeError, metainfo::TorrentFileMeta};
+use crate::{bencode::BencodeError, storage_worker::FilePiece};
 
 pub mod downloader;
 pub mod handshake;
@@ -14,34 +13,12 @@ pub fn bytes_to_url_encoded(bytes: &[u8; 20]) -> String {
         .iter()
         .fold(String::new(), |acc, b| format!("{}%{:02x}", acc, b))
 }
-#[derive(Debug)]
-pub struct Peer {
-    pub ip: IpAddr,
-    pub port: u16,
-    pub peer_id: [u8; 20],
-    pub bitfield: Vec<u8>,
-}
-pub struct TorrentState {
-    // pub peers: Vec<Peer>,
-    pub piece_queue: Vec<usize>,
-    pub metainfo: TorrentFileMeta,
-    pub downloaded: u64,
-    pub uploaded: u64,
-    pub bitfield: Vec<u8>,
-}
-impl TorrentState {
-    pub fn new(metainfo: TorrentFileMeta) -> Self {
-        let bitfield: Vec<u8> = vec![0u8; metainfo.info.pieces.len().div_ceil(8)];
-        let piece_queue = (0..metainfo.info.pieces.len()).collect();
-        Self {
-            // peers: vec![],
-            metainfo,
-            piece_queue: piece_queue,
-            downloaded: 0,
-            uploaded: 0,
-            bitfield,
-        }
-    }
+
+#[derive(Debug, Clone)]
+pub struct PieceInfo {
+    pub index: usize,
+    pub length: usize,
+    pub hash: [u8; 20],
 }
 
 #[derive(Debug, Error)]
@@ -66,20 +43,22 @@ pub enum DownloadError {
     BitfieldNotProvided,
     #[error("Peer doesn't have the peers we need")]
     NoPiece,
-    #[error("Sending message error")]
+    #[error("Send/Read message error {0}")]
     SendingMessage(#[from] MessageError),
-    #[error("Reading message error {0}")]
-    ReadingMessage(MessageError),
     #[error("Recieved piece we are not expecting")]
     WrongPiece,
-    #[error("Writing piece to the file buffer channel error")]
-    FileChannel,
+    #[error("Writing piece to the file buffer channel error {0}")]
+    FileChannel(#[from] SendError<FilePiece>),
+    #[error("Handashake from peer is not valid")]
+    HandshakeError,
+    #[error("Couldn't connect to a peer")]
+    PeerConnection,
 }
 
 #[derive(Debug, Error)]
 pub enum MessageError {
-    #[error("Couldn't send a message")]
-    CouldntSend,
+    #[error("Couldn't send a message {0}")]
+    CouldntSend(#[from] io::Error),
     #[error("Couldn't read a message len")]
     MessageLen,
     #[error("Couldn't read a message type")]

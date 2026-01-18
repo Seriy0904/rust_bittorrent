@@ -2,7 +2,7 @@ use std::u8;
 
 use sha1::{Digest, Sha1};
 #[derive(Debug)]
-pub struct TorrentFileMeta {
+pub struct TorrrentMetaInfo {
     pub announce: String,
     pub info: TorrentInfo,
 }

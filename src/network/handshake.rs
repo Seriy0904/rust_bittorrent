@@ -1,60 +1,32 @@
-use std::{
-    net::{Ipv4Addr, SocketAddr},
-    u8,
-};
-
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
-    task::JoinSet,
 };
 
-use crate::network::{Peer, message::read_message};
+use crate::network::DownloadError;
 
-pub struct HandshakeError;
-pub fn peers_handshake(
-    addrs: Vec<SocketAddr>,
-    peer_id: &[u8; 20],
-    info_hash: &[u8; 20],
-) -> JoinSet<Result<(Peer, TcpStream), HandshakeError>> {
-    let mut peers_handshake_tasks = JoinSet::new();
-    for addr in addrs {
-        let handshake_payload = gen_handhshake_payload(info_hash, peer_id);
-        peers_handshake_tasks.spawn(single_peer_handshake(addr, handshake_payload));
-    }
-    peers_handshake_tasks
-}
-async fn single_peer_handshake(
-    addr: SocketAddr,
+pub async fn single_peer_handshake(
+    stream: &mut TcpStream,
     handshake_payload: [u8; 68],
-) -> Result<(Peer, TcpStream), HandshakeError> {
-    let mut stream = TcpStream::connect(addr).await.map_err(|_| HandshakeError)?;
+) -> Result<[u8; 20], DownloadError> {
     stream
         .write(&handshake_payload)
         .await
-        .map_err(|_| HandshakeError)?;
+        .map_err(|_| DownloadError::HandshakeError)?;
     let mut handshake_response = [0u8; 68];
     stream
         .read(&mut handshake_response)
         .await
-        .map_err(|_| HandshakeError)?;
+        .map_err(|_| DownloadError::HandshakeError)?;
 
     if !correct_handshake_response(&handshake_response, &handshake_payload) {
-        return Err(HandshakeError);
+        return Err(DownloadError::HandshakeError);
     }
     let mut peer_id = [0u8; 20];
     peer_id.copy_from_slice(&handshake_response[48..68]);
-    Ok((
-        Peer {
-            ip: addr.ip(),
-            port: addr.port(),
-            peer_id,
-            bitfield: vec![],
-        },
-        stream,
-    ))
+    Ok(peer_id)
 }
-fn gen_handhshake_payload(info_hash: &[u8; 20], peer_id: &[u8; 20]) -> [u8; 68] {
+pub fn gen_handhshake_payload(info_hash: &[u8; 20], peer_id: &[u8; 20]) -> [u8; 68] {
     let mut handshake_payload = [0u8; 68];
     handshake_payload[0] = 19;
     handshake_payload[1..20].copy_from_slice(b"BitTorrent protocol");

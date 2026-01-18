@@ -1,26 +1,23 @@
-use std::{io::SeekFrom, sync::Arc};
+use std::io::SeekFrom;
 
+use thiserror::Error;
 use tokio::{
     fs::OpenOptions,
-    io::{AsyncSeekExt, AsyncWriteExt},
-    sync::{Mutex, mpsc::UnboundedReceiver},
+    io::{self, AsyncSeekExt, AsyncWriteExt},
+    sync::mpsc::UnboundedReceiver,
 };
 
-use crate::{bencode::metainfo::TorrentSingleFileInfo, network::TorrentState};
+use crate::bencode::metainfo::TorrrentMetaInfo;
 
-pub async fn start_worker(
+pub async fn start_storage_worker(
     mut rx: UnboundedReceiver<FilePiece>,
-    torren_state: Arc<Mutex<TorrentState>>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let (files, torrent_name, length) = {
-        let granted = torren_state.lock().await;
-        (
-            granted.metainfo.info.files.clone(),
-            granted.metainfo.info.name.clone(),
-            granted.metainfo.info.length,
-        )
-    };
-    let mut downloaded = 0;
+    metainfo: TorrrentMetaInfo,
+) -> Result<(), StorageError> {
+    let files = metainfo.info.files;
+    let torrent_name = metainfo.info.name;
+    let length = metainfo.info.pieces.len();
+    let mut downloaded: usize = 0;
+
     if files.len() == 1 {
         let mut file = OpenOptions::new()
             .write(true)
@@ -30,14 +27,22 @@ pub async fn start_worker(
             .unwrap();
 
         while let Some(req) = rx.recv().await {
-            file.seek(SeekFrom::Start(req.offset)).await?;
-            downloaded += req.piece.len();
+            file.seek(SeekFrom::Start(
+                req.index as u64 * metainfo.info.piece_length as u64,
+            ))
+            .await?;
+            // {
+            //     let mut granted = torren_state.lock().await;
+            //     granted.downloaded += req.piece.len() as u64;
+            //     downloaded += req.piece.len() as u64;
+            // }
+            downloaded += 1;
+            println!("Written: {}", req.index);
             file.write(&req.piece).await?;
-            print!("                                               \r");
-            print!(
-                "Wrote piece with offset: {}%",
-                (downloaded as f32 / length as f32)
-            );
+            if downloaded == length {
+                println!("Finished downloading");
+                return Ok(());
+            }
         }
     } else {
         todo!()
@@ -47,5 +52,8 @@ pub async fn start_worker(
 
 pub struct FilePiece {
     pub piece: Vec<u8>,
-    pub offset: u64,
+    pub index: usize,
 }
+#[derive(Debug, Error)]
+#[error("Error while opening/writing the file")]
+pub struct StorageError(#[from] io::Error);
