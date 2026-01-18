@@ -9,7 +9,6 @@ pub fn read_torrent(path: &str) -> Result<TorrrentMetaInfo, ParsingError> {
     let file = fs::read(path).expect(&format!("File is not present: {}", path));
 
     let (bencode_decoded, info_range) = decode_bencoded_value(&file)?;
-    println!("Deocded torrent: {:?}", bencode_decoded);
     let torrent_meta = if let Bencode::Map(torrent_map) = bencode_decoded {
         let announce = if let Some(Bencode::String(announce)) = &torrent_map.get("announce") {
             String::from_utf8_lossy(announce).to_string()

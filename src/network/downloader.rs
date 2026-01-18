@@ -55,12 +55,9 @@ async fn peer_download(
         let current_piece = find_piece(&bitfield, &pieces).await?;
         let mut piece_buffer = vec![0u8; current_piece.length];
 
-        println!("Downloading piece: {}", current_piece.index);
-
         match peer_download_piece(&mut stream, &mut piece_buffer, &current_piece).await {
             Ok(new_choked) => choked = new_choked,
             Err(e) => {
-                println!("Downloading error: {:?}", e);
                 return_piece_to_queue(&pieces, current_piece).await;
                 errors += 1;
                 if errors >= 5 {
@@ -71,7 +68,6 @@ async fn peer_download(
         }
 
         if check_integrity(&current_piece, &piece_buffer) {
-            println!("Downloaded: {}", current_piece.index);
             errors = 0;
             fp_tx.send(FilePiece {
                 piece: piece_buffer,

@@ -15,8 +15,11 @@ pub async fn start_storage_worker(
 ) -> Result<(), StorageError> {
     let files = metainfo.info.files;
     let torrent_name = metainfo.info.name;
-    let length = metainfo.info.pieces.len();
+    let length_size = metainfo.info.length;
     let mut downloaded: usize = 0;
+
+    let length = metainfo.info.pieces.len();
+    let mut downloaded_size: u64 = 0;
 
     if files.len() == 1 {
         let mut file = OpenOptions::new()
@@ -37,7 +40,8 @@ pub async fn start_storage_worker(
             //     downloaded += req.piece.len() as u64;
             // }
             downloaded += 1;
-            println!("Written: {}", req.index);
+            downloaded_size += req.piece.len() as u64;
+            println!("Written: {}/{}", downloaded_size, length_size,);
             file.write(&req.piece).await?;
             if downloaded == length {
                 println!("Finished downloading");

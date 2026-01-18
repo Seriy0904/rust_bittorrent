@@ -13,10 +13,10 @@ pub async fn request_peers_list(
     self_peer_id: &[u8; 20],
 ) -> Result<Vec<SocketAddr>, TrackerError> {
     let bencode = request_tracker(torrent_meta, self_peer_id, 0, 0).await?;
-    println!("Response from tracker: {:?}", bencode);
+
     let peers_list = if let Bencode::Map(response_map) = bencode {
-        if let Some(peers_bencode) = response_map.get("peers") {
-            if let Bencode::String(peers) = peers_bencode {
+        match response_map.get("peers") {
+            Some(Bencode::String(peers)) => {
                 let mut ips_ports = vec![];
                 for i in 0..(peers.len() / 6) {
                     let offset = i * 6;
@@ -31,7 +31,6 @@ pub async fn request_peers_list(
                     );
                     let port: u16 = peers[offset + 4] as u16 * 256 + peers[offset + 5] as u16;
                     let new_socket_addr = SocketAddr::new(IpAddr::V4(ip_addr), port);
-                    println!("New addr: {:?}", new_socket_addr);
                     ips_ports.push(new_socket_addr);
                 }
                 if !ips_ports.is_empty() {
@@ -39,7 +38,8 @@ pub async fn request_peers_list(
                 } else {
                     return Err(TrackerError::IPListEmpty);
                 }
-            } else if let Bencode::List(peers) = peers_bencode {
+            }
+            Some(Bencode::List(peers)) => {
                 let mut ips_ports = vec![];
                 for peer_bencode in peers {
                     if let Bencode::Map(peer_map) = peer_bencode
@@ -56,11 +56,8 @@ pub async fn request_peers_list(
                 } else {
                     return Err(TrackerError::IPListEmpty);
                 }
-            } else {
-                return Err(TrackerError::NoPeers);
             }
-        } else {
-            return Err(TrackerError::NoPeers);
+            _ => return Err(TrackerError::NoPeers),
         }
     } else {
         return Err(TrackerError::NotMap);
@@ -94,7 +91,6 @@ pub async fn request_tracker(
         .get(query)
         .header("User-Agent", "MyRustClient/1.0")
         .header("Connection", "close");
-    println!("Torrent request: {:?}", req);
     let result = req.send().await.map_err(|_| TrackerError::RequestSending)?;
 
     let body = result
