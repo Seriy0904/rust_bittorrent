@@ -5,7 +5,7 @@ use crate::{
         decoder::{Bencode, decode_bencoded_value},
         metainfo::TorrrentMetaInfo,
     },
-    network::{TrackerError, bytes_to_url_encoded},
+    network::TrackerError,
 };
 
 pub async fn request_peers_list(
@@ -98,4 +98,9 @@ pub async fn request_tracker(
         .await
         .map_err(|_| TrackerError::RequestSending)?;
     Ok(decode_bencoded_value(&body)?.0)
+}
+pub fn bytes_to_url_encoded(bytes: &[u8; 20]) -> String {
+    bytes
+        .iter()
+        .fold(String::new(), |acc, b| format!("{}%{:02x}", acc, b))
 }

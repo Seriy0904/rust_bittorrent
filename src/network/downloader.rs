@@ -7,6 +7,7 @@ use tokio::{
 };
 
 use crate::{
+    StatusMessage,
     network::{
         DownloadError, PieceInfo,
         handshake::single_peer_handshake,
@@ -19,12 +20,29 @@ pub async fn start_downloader(
     addr: SocketAddr,
     pieces: Arc<Mutex<Vec<PieceInfo>>>,
     fp_tx: Arc<UnboundedSender<FilePiece>>,
+    status_tx: Arc<UnboundedSender<StatusMessage>>,
 ) -> Result<(), DownloadError> {
-    let mut stream = TcpStream::connect(addr)
+    let mut stream = TcpStream::connect(addr).await.map_err(|_| {
+        status_tx
+            .send(StatusMessage::PeerConnectionFailed(addr))
+            .unwrap();
+        DownloadError::PeerConnection
+    })?;
+    let _peer_id = single_peer_handshake(&mut stream, handshake_payload)
         .await
-        .map_err(|_| DownloadError::PeerConnection)?;
-    let _peer_id = single_peer_handshake(&mut stream, handshake_payload).await?;
-    peer_download(stream, pieces, fp_tx).await?;
+        .inspect_err(|_| {
+            status_tx
+                .send(StatusMessage::HandshakeFailed(addr))
+                .unwrap();
+        })?;
+    status_tx.send(StatusMessage::PeerConnected(addr)).unwrap();
+    peer_download(stream, pieces, fp_tx, &status_tx)
+        .await
+        .inspect_err(|_| {
+            status_tx
+                .send(StatusMessage::PeerDisconnected(addr))
+                .unwrap();
+        })?;
     Ok(())
 }
 
@@ -34,6 +52,7 @@ async fn peer_download(
     mut stream: TcpStream,
     pieces: Arc<Mutex<Vec<PieceInfo>>>,
     fp_tx: Arc<UnboundedSender<FilePiece>>,
+    status_tx: &Arc<UnboundedSender<StatusMessage>>,
 ) -> Result<(), DownloadError> {
     let mut bitfield = match read_message(&mut stream).await {
         Ok(Message::Bitfield(bitfield)) => bitfield,
@@ -58,6 +77,12 @@ async fn peer_download(
         match peer_download_piece(&mut stream, &mut piece_buffer, &current_piece).await {
             Ok(new_choked) => choked = new_choked,
             Err(e) => {
+                status_tx
+                    .send(StatusMessage::PieceDownloadError(
+                        stream.peer_addr().unwrap(),
+                        current_piece.index,
+                    ))
+                    .unwrap();
                 return_piece_to_queue(&pieces, current_piece).await;
                 errors += 1;
                 if errors >= 5 {
@@ -69,11 +94,23 @@ async fn peer_download(
 
         if check_integrity(&current_piece, &piece_buffer) {
             errors = 0;
+            status_tx
+                .send(StatusMessage::PieceDownloaded(
+                    stream.peer_addr().unwrap(),
+                    current_piece.index,
+                ))
+                .unwrap();
             fp_tx.send(FilePiece {
                 piece: piece_buffer,
                 index: current_piece.index,
             })?;
         } else {
+            status_tx
+                .send(StatusMessage::PieceDownloadError(
+                    stream.peer_addr().unwrap(),
+                    current_piece.index,
+                ))
+                .unwrap();
             return_piece_to_queue(&pieces, current_piece).await;
             return Err(DownloadError::WrongPiece);
         }

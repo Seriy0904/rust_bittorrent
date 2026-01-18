@@ -8,12 +8,6 @@ pub mod handshake;
 pub mod message;
 pub mod tracker;
 
-pub fn bytes_to_url_encoded(bytes: &[u8; 20]) -> String {
-    bytes
-        .iter()
-        .fold(String::new(), |acc, b| format!("{}%{:02x}", acc, b))
-}
-
 #[derive(Debug, Clone)]
 pub struct PieceInfo {
     pub index: usize,
